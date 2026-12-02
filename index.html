@@ -1986,6 +1986,8 @@ body.is-dragging { cursor: grabbing; }
   var fromLink = parseConnectCode(decodeURIComponent((location.hash || '').slice(1)));
   if (fromLink) { try { history.replaceState(null, '', location.pathname); } catch (e) {} }
   api = loadConf();
+  // The home-screen widget opens Stickies with the connect code in the link. Already connected with it? Just carry on.
+  if (fromLink && api && api.url === fromLink.url && api.key === fromLink.key) fromLink = null;
   render();
   if (fromLink) {
     connect(fromLink).then(function () { toast('Connected. Your tasks will sync now.'); maybeMorning(); }).catch(function () { openSync(); });

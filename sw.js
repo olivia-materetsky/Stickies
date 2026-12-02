@@ -1,5 +1,5 @@
 // Stickies offline support. Bump VERSION whenever you upload new files.
-const VERSION = 'stickies-v9';
+const VERSION = 'stickies-v10';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

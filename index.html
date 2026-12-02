@@ -282,6 +282,11 @@ body.is-dragging { cursor: grabbing; }
 .tagtabs button[aria-selected="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .tagtabs .n { font-size: .76rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tagtabs button[aria-selected="true"] .n { color: rgba(255,255,255,.72); }
+.tagtabs button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.tagtabs button[aria-pressed="true"] .n { color: rgba(255,255,255,.72); }
+.done-group { margin-top: 14px; }
+.done-group .pile { margin-top: 6px; }
+.fc-back { cursor: pointer; }
 
 /* List rows: strips of sticky note */
 .list { display: grid; gap: 10px; }
@@ -1139,30 +1144,20 @@ body.is-dragging { cursor: grabbing; }
 
   // The board: every open task as an index card. Front is the task, back is its steps.
   var flipped = {};
-  var boardEnergy = store('stickies.energy') || 'any';
-  if (['any', 'low', 'med'].indexOf(boardEnergy) < 0) boardEnergy = 'any';
-  var boardHide = (function () { try { var a = JSON.parse(store('stickies.hide') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } })();
-  var ENERGY = [['any', 'Any'], ['low', 'Low'], ['med', 'Medium']];
-  function energyFits(n) {
-    if (boardEnergy === 'any' || !n.energy) return true;
-    return boardEnergy === 'low' ? n.energy <= 2 : n.energy <= 3.5;
-  }
+  // Which color the board is showing. Empty means every color.
+  var boardTab = store('stickies.boardTab') || '';
+  if (boardTab && !TAG[boardTab]) boardTab = '';
   function boardSort(a, b) {
     var ad = a.due ? daysUntil(a.due) : 1e6, bd = b.due ? daysUntil(b.due) : 1e6;
     if (ad !== bd) return ad - bd;
     return (b.created || 0) - (a.created || 0);
   }
-  function setHidden(k, hide) {
-    boardHide = boardHide.filter(function (x) { return x !== k; });
-    if (hide) boardHide.push(k);
-    if (boardHide.length >= TAGS.length) boardHide = [];
-    store('stickies.hide', JSON.stringify(boardHide)); render();
-  }
+  function setBoardTab(k) { boardTab = boardTab === k ? '' : k; store('stickies.boardTab', boardTab || null); render(); }
   function renderBoard() {
     var open = openNotes();
     main.appendChild(h('div', { class: 'view-head' },
       h('h2', { text: 'Your board' }),
-      open.length ? h('span', { class: 'hint', text: 'Tap a card to flip it' }) : null));
+      open.length ? h('span', { class: 'hint', text: 'Tap a card to flip it, and tap again to flip it back' }) : null));
     if (!open.length) {
       main.appendChild(h('div', { class: 'cork cork-empty' },
         h('div', { class: 'cork-note' },
@@ -1170,39 +1165,31 @@ body.is-dragging { cursor: grabbing; }
           h('p', { text: 'Tap "Say a task" to pin your first card. Pink for fun, blue for business, green for the have-tos.' }))));
       return;
     }
-    var flt = h('div', { class: 'filters' });
-    flt.appendChild(h('div', { class: 'flt-row' }, h('span', { class: 'flt-lbl', id: 'flt-en', text: 'My energy' }),
-      h('div', { class: 'flt-chips', role: 'group', 'aria-labelledby': 'flt-en' }, ENERGY.map(function (e) {
-        return h('button', { type: 'button', class: 'fchip', 'aria-pressed': boardEnergy === e[0] ? 'true' : 'false', text: e[1],
-          onclick: function () { boardEnergy = e[0]; store('stickies.energy', e[0]); render(); } });
-      }))));
-    flt.appendChild(h('div', { class: 'flt-row' }, h('span', { class: 'flt-lbl', id: 'flt-col', text: 'Show' }),
-      h('div', { class: 'flt-chips', role: 'group', 'aria-labelledby': 'flt-col' }, TAGS.map(function (t) {
-        var on = boardHide.indexOf(t.key) < 0;
-        return h('button', { type: 'button', class: 'fchip colchip', style: '--c:' + t.hex, 'aria-pressed': on ? 'true' : 'false', 'aria-label': t.color + ', ' + t.name,
-          onclick: function () { setHidden(t.key, on); } }, h('span', { class: 'cdot', 'aria-hidden': 'true' }), t.name);
-      }))));
-    main.appendChild(flt);
+    var tabs = h('div', { class: 'tagtabs boardtabs', role: 'group', 'aria-label': 'Colors' });
+    TAGS.forEach(function (t) {
+      var count = open.filter(function (n) { return tagOf(n) === t.key; }).length;
+      tabs.appendChild(h('button', { type: 'button', 'aria-pressed': boardTab === t.key ? 'true' : 'false',
+        'aria-label': t.name + ', ' + count + (count === 1 ? ' card' : ' cards') + (boardTab === t.key ? '. Tap again to see every color.' : ''),
+        onclick: function () { setBoardTab(t.key); } },
+        tagDot(t.key), t.name, h('span', { class: 'n', text: String(count) })));
+    });
+    main.appendChild(tabs);
 
-    var shown = 0;
     var cork = h('div', { class: 'cork' });
     TAGS.forEach(function (t) {
-      if (boardHide.indexOf(t.key) >= 0) return;
-      var list = open.filter(function (n) { return tagOf(n) === t.key && energyFits(n); }).sort(boardSort);
-      if (!list.length) return;
-      shown += list.length;
+      if (boardTab && boardTab !== t.key) return;
+      var list = open.filter(function (n) { return tagOf(n) === t.key; }).sort(boardSort);
+      if (!list.length) {
+        if (boardTab) cork.appendChild(h('div', { class: 'cork-note' },
+          h('p', { class: 'cn-big', text: 'No ' + t.name + ' cards right now.' }),
+          h('p', { text: 'Tap ' + t.name + ' again to see the whole board.' })));
+        return;
+      }
       cork.appendChild(h('section', { class: 'cork-group', 'aria-label': t.color + ': ' + t.name },
         h('div', { class: 'cork-label', style: '--c:' + t.hex }, h('span', { class: 'cdot', 'aria-hidden': 'true' }), t.name, h('span', { class: 'cl-n', text: String(list.length) })),
         h('div', { class: 'cards' }, list.map(flashcard))));
     });
-    var hidden = open.length - shown;
-    if (!shown) cork.appendChild(h('div', { class: 'cork-note' },
-      h('p', { class: 'cn-big', text: 'Nothing fits that right now.' }),
-      h('p', { text: 'Try another energy level or color.' })));
     main.appendChild(cork);
-    if (hidden) main.appendChild(h('div', { class: 'row', style: 'margin-top:10px' },
-      h('span', { class: 'hint', text: hidden + (hidden === 1 ? ' card is' : ' cards are') + ' hidden by what you picked.' }),
-      h('button', { class: 'link-btn', type: 'button', text: 'Show everything', onclick: function () { boardEnergy = 'any'; boardHide = []; store('stickies.energy', 'any'); store('stickies.hide', '[]'); render(); } })));
   }
   function setFaces(fc, on) {
     var f = fc.querySelector('.fc-front'), b = fc.querySelector('.fc-back');
@@ -1233,7 +1220,7 @@ body.is-dragging { cursor: grabbing; }
     var u = urgency(n);
     var fc = h('div', { class: 'fc' + (u ? ' u-' + u : ''), 'data-id': n.id, style: '--paper:' + paperOf(n) + ';--tilt:' + tilt(n.id) });
     var front = h('button', { class: 'fc-face fc-front', type: 'button',
-      'aria-label': n.text + ratingsSay(n) + (steps.length ? '. ' + doneN + ' of ' + steps.length + ' steps done' : '') + '. Tap to see the steps.',
+      'aria-label': n.text + ratingsSay(n) + (steps.length ? '. ' + doneN + ' of ' + steps.length + ' steps done' : '') + '. Tap to see the checklist.',
       onclick: function () { flipCard(fc, n, true); } },
       h('span', { class: 'pin', 'aria-hidden': 'true' }),
       u === 'late' ? h('span', { class: 'late-badge', text: 'LATE' }) : null,
@@ -1243,7 +1230,9 @@ body.is-dragging { cursor: grabbing; }
         steps.length ? h('span', { class: 'chip', text: doneN + '/' + steps.length + ' steps' }) : h('span', { class: 'chip', text: 'No steps' }),
         h('span', { class: 'fc-flip', 'aria-hidden': 'true', text: '↻' })),
       n.due ? tracker(n, true) : null);
-    var back = h('div', { class: 'fc-face fc-back', role: 'group', 'aria-label': 'Steps for ' + n.text });
+    var back = h('div', { class: 'fc-face fc-back', role: 'group', 'aria-label': 'Checklist for ' + n.text + '. Tap the card to flip it back.' });
+    back.addEventListener('click', function (e) { if (!e.target.closest('button')) flipCard(fc, n, false); });
+    back.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); flipCard(fc, n, false); } });
     back.appendChild(h('div', { class: 'fc-btitle', text: n.text }));
     if (next) {
       if (doneN) back.appendChild(h('div', { class: 'fc-done', text: '✓ ' + doneN + ' done' }));
@@ -1257,8 +1246,8 @@ body.is-dragging { cursor: grabbing; }
     }
     back.appendChild(h('div', { class: 'fc-acts' },
       !next ? h('button', { class: 'btn small', type: 'button', text: 'Done!', onclick: function () { delete flipped[n.id]; markDone(n, fc); } }) : null,
-      h('button', { class: 'btn ghost small', type: 'button', text: 'Flip back', onclick: function () { flipCard(fc, n, false); } }),
-      h('button', { class: 'btn ghost small', type: 'button', text: next ? 'All steps' : 'Edit', onclick: function () { openSheet(n.id); } })));
+      h('button', { class: 'btn ghost small', type: 'button', text: next ? 'Full checklist' : 'Edit', onclick: function () { openSheet(n.id); } }),
+      h('button', { class: 'sr', type: 'button', text: 'Flip back', onclick: function () { flipCard(fc, n, false); } })));
     fc.appendChild(h('div', { class: 'fc-inner' }, front, back));
     setFaces(fc, !!flipped[n.id]);
     return fc;
@@ -1347,6 +1336,7 @@ body.is-dragging { cursor: grabbing; }
     main.appendChild(cal);
 
     var sel = byDate[calSel] || [];
+    if (sel.length) {
     var agenda = h('section', { class: 'agenda', id: 'agenda' },
       h('div', { class: 'section-label', style: 'margin:6px 0 0', text: parseIso(calSel).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) }));
     if (sel.length) {
@@ -1360,9 +1350,10 @@ body.is-dragging { cursor: grabbing; }
         makeDraggable(row, n.id);
         return row;
       })));
-    } else agenda.appendChild(h('p', { class: 'hint', text: 'Nothing due this day.' }));
+    }
     agenda.appendChild(h('div', { class: 'row' }, h('button', { class: 'btn ghost', type: 'button', text: 'Add a task due this day', onclick: function () { openCapture({ due: calSel }); } })));
     main.appendChild(agenda);
+    }
 
     var undated = openNotes().filter(function (n) { return !n.due && (calTag === 'all' || tagOf(n) === calTag); });
     if (undated.length) {
@@ -1388,15 +1379,22 @@ body.is-dragging { cursor: grabbing; }
     if (!done.length) { main.appendChild(h('div', { class: 'empty', style: 'margin-top:12px', text: 'Finished tasks and steps land here, crumpled up. Your first one is waiting.' })); return; }
     var today = done.filter(function (d) { return d.at >= startOfDay(); }).length;
     main.appendChild(h('p', { class: 'hint', style: 'margin-top:6px', text: done.length + ' finished in total' + (today ? ', ' + today + ' today' : '') + '. Look at all that.' }));
-    main.appendChild(h('div', { class: 'pile' }, done.map(function (d) {
+    var ball = function (d) {
       var n = d.n, s = d.s;
       return h('div', { class: 'ball paper', style: '--paper:' + paperOf(n) },
         h('s', { text: s ? s.text : n.text }),
         s ? h('span', { class: 'of', text: 'Step of: ' + n.text }) : null,
         h('div', { class: 'row', style: 'justify-content:space-between' },
-          h('small', { text: TAG[tagOf(n)].name + ' · ' + new Date(d.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }),
+          h('small', { text: new Date(d.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }),
           h('button', { class: 'btn ghost small', type: 'button', text: 'Undo', onclick: function () { if (s) stepUndo(n, s); else reopen(n); toast('Back on the list'); } })));
-    })));
+    };
+    TAGS.forEach(function (t) {
+      var list = done.filter(function (d) { return tagOf(d.n) === t.key; });
+      if (!list.length) return;
+      main.appendChild(h('section', { class: 'done-group', 'aria-label': t.name },
+        h('div', { class: 'section-label row', style: 'gap:6px' }, tagDot(t.key), t.name + ' · ' + list.length),
+        h('div', { class: 'pile' }, list.map(ball))));
+    });
   }
 
   // ---------- say a task ----------
@@ -1423,7 +1421,7 @@ body.is-dragging { cursor: grabbing; }
     if (!cap) return;
     sheet.textContent = '';
     sheet.appendChild(h('div', { class: 'row', style: 'justify-content:space-between' },
-      h('h2', { id: 'sheetTitle', text: cap.stage === 'talk' ? 'What do you need to do?' : cap.stage === 'more' ? 'Break it into steps' : (cap.items.length > 1 ? 'Here are your ' + cap.items.length + ' tasks' : 'Check your task') }),
+      h('h2', { id: 'sheetTitle', text: cap.stage === 'talk' ? 'What do you need to do?' : cap.stage === 'more' ? 'Make a checklist' : (cap.items.length > 1 ? 'Here are your ' + cap.items.length + ' tasks' : 'Check your task') }),
       h('button', { class: 'btn ghost small', type: 'button', text: 'Cancel', onclick: closeSheet })));
     if (cap.stage === 'talk') renderTalk(); else if (cap.stage === 'more') renderMore(); else renderCheck();
   }
@@ -1436,7 +1434,7 @@ body.is-dragging { cursor: grabbing; }
     ta.value = cap.text;
     ta.addEventListener('input', function () { cap.text = ta.value; if (!listening) speechBase = ta.value; });
     sheet.appendChild(ta);
-    sheet.appendChild(h('p', { class: 'hint', text: 'Say one thing or a few. Mention a day if you know it, like "by Friday". Next, you\'ll pick its color, a deadline and the stars, then list the steps for the back of the card.' }));
+    sheet.appendChild(h('p', { class: 'hint', text: 'Say one thing or a few. Mention a day if you know it, like "by Friday". Next, you\'ll pick its color, a deadline and the stars, then make the checklist for the back of the card.' }));
     sheet.appendChild(h('div', { class: 'sheet-foot' },
       h('button', { class: 'btn', type: 'button', text: 'Next', onclick: toCheck }),
       h('span')));
@@ -1806,15 +1804,12 @@ body.is-dragging { cursor: grabbing; }
 
     if (!done) {
       var t = timeLeft(n);
-      var stakes = h('input', { type: 'text', id: 'f-stakes', maxlength: '140', placeholder: 'e.g. late fee, the recruiter moves on' });
-      stakes.value = n.stakes || '';
-      stakes.addEventListener('change', function () { n.stakes = stakes.value.trim(); save(n); });
       sheet.appendChild(h('div', { class: 'box' },
         h('h3', { text: 'Deadline' }),
         t ? tracker(n) : h('p', { class: 'hint', text: 'Someday, no deadline. Pick a day if it gets one.' }),
         t ? h('p', { class: 'hint', text: dueLabel(n.due) + ' (' + niceDate(n.due) + ')' }) : null,
-        dueEditor(n.due, function (d) { setDue(n, d); renderSheet(); }, 'f-due', !n.due),
-        h('label', { class: 'fld', for: 'f-stakes' }, 'If this doesn\'t happen…', stakes)));
+        dueEditor(n.due, function (d) { setDue(n, d); renderSheet(); }, 'f-due', !n.due)));
+      var checklistAt = sheet.childNodes.length;
 
       sheet.appendChild(h('div', { class: 'box' },
         h('h3', { text: 'Energy and urgency' }),
@@ -1828,10 +1823,10 @@ body.is-dragging { cursor: grabbing; }
             onclick: function () { if (isPick) clearPick(n); else setPick(n); renderSheet(); } })));
       }
 
-      var det = h('textarea', { class: 'details-in', id: 'f-details', maxlength: '600', placeholder: 'What done looks like, what you need first, who\'s involved' });
+      var det = h('textarea', { class: 'details-in', id: 'f-details', maxlength: '600' });
       det.value = n.details || '';
       det.addEventListener('change', function () { n.details = det.value.trim(); save(n); });
-      sheet.appendChild(h('div', { class: 'box' }, h('h3', { text: 'More about it' }), h('label', { for: 'f-details', class: 'sr', text: 'More about it' }), det));
+      sheet.appendChild(h('div', { class: 'box' }, h('h3', { text: 'Notes' }), h('label', { for: 'f-details', class: 'sr', text: 'Notes' }), det));
 
       var stepList = h('div', { class: 'steps' });
       var firstOpen = (n.steps || []).findIndex(function (s) { return !s.done; });
@@ -1846,23 +1841,23 @@ body.is-dragging { cursor: grabbing; }
           h('button', { class: 'x', type: 'button', 'aria-label': 'Remove step: ' + s.text, text: '×', onclick: function () { if (s.id && n.pickedStep === s.id) { n.pickedFor = null; n.pickedStep = null; } n.steps.splice(i, 1); save(n); renderSheet(); } })));
       });
       sortable(stepList, n.steps || [], function (to) { save(n); renderSheet(); focusSel('.steps .sitem:nth-child(' + (to + 1) + ') .grip'); });
-      var stepIn = h('input', { type: 'text', id: 'f-step', maxlength: '120', placeholder: 'Add a tiny step', style: 'flex:1;min-width:0' });
+      var stepIn = h('input', { type: 'text', id: 'f-step', maxlength: '120', placeholder: 'Add a step', style: 'flex:1;min-width:0' });
       var addStep = function () { var v = stepIn.value.trim(); if (!v) return; n.steps = (n.steps || []).concat([{ id: stepId(), text: v, done: false }]); save(n); renderSheet(); var f = document.getElementById('f-step'); if (f) f.focus(); };
       stepIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addStep(); } });
       var bdBtn = helperOn ? h('button', { class: 'btn ghost small', type: 'button', style: 'justify-self:start', text: 'Break it down for me', onclick: function () {
         bdBtn.disabled = true; bdBtn.textContent = 'Thinking…';
-        call('breakDown', n.text + (n.details ? '\n\nMore about it: ' + n.details : ''), TAG[tagOf(n)].name).then(function (arr) {
+        call('breakDown', n.text + (n.details ? '\n\nNotes: ' + n.details : ''), TAG[tagOf(n)].name).then(function (arr) {
           if (!Array.isArray(arr) || !arr.length) throw new Error('No steps came back. Try again in a minute.');
           n.steps = (n.steps || []).concat(arr.map(function (x) { return { id: stepId(), text: x, done: false }; }));
           save(n); if (openId === n.id) renderSheet();
         }).catch(function (err) { bdBtn.disabled = false; bdBtn.textContent = 'Break it down for me'; toast((err && err.message) || 'That didn\'t work. Try again in a minute.'); });
       } }) : null;
-      sheet.appendChild(h('div', { class: 'box' },
-        h('h3', { text: 'Tiny steps' }),
-        (n.steps || []).length ? stepList : h('p', { class: 'hint', text: 'Too big to start? Split it into steps so small they feel silly.' }),
+      sheet.insertBefore(h('div', { class: 'box' },
+        h('h3', { text: 'Checklist' }),
+        (n.steps || []).length ? stepList : h('p', { class: 'hint', text: 'Nothing on the checklist yet. Add the steps in the order you\'ll do them.' }),
         (n.steps || []).length > 1 ? h('p', { class: 'hint', text: 'Hold ≡ and drag to change the order.' }) : null,
         h('div', { class: 'row', style: 'flex-wrap:nowrap' }, h('label', { for: 'f-step', class: 'sr', text: 'New step' }), stepIn, h('button', { class: 'btn small', type: 'button', text: 'Add', onclick: addStep })),
-        bdBtn));
+        bdBtn), sheet.childNodes[checklistAt] || null);
     }
 
     var delBtn = h('button', { class: 'btn danger', type: 'button', text: 'Delete', onclick: function () {
